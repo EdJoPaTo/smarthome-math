@@ -1,21 +1,20 @@
-use chrono::{DateTime, TimeZone};
+use time::{OffsetDateTime, UtcDateTime, UtcOffset};
 
-pub fn get_sunrise_sunset<Tz: TimeZone>(
-    datetime: &DateTime<Tz>,
+#[must_use]
+pub fn get_sunrise_sunset(
+    datetime: &OffsetDateTime,
     latitude: f64,
     longitude: f64,
     height: Option<f64>,
-) -> Option<(DateTime<Tz>, DateTime<Tz>)> {
-    let timestamp = datetime.timestamp_millis();
+) -> Option<(OffsetDateTime, OffsetDateTime)> {
+    let timestamp = datetime.unix_timestamp() * 1000;
     let times = suncalc::get_times(suncalc::Timestamp(timestamp), latitude, longitude, height);
-    let sunrise = times.sunrise.0;
-    let sunset = times.sunset.0;
-    if sunrise == 0 || sunset == 0 {
+    if times.sunrise.0 == 0 || times.sunset.0 == 0 {
         // Above polar circle.
         return None;
     }
-    let sunrise = datetime.timezone().timestamp_millis_opt(sunrise).single()?;
-    let sunset = datetime.timezone().timestamp_millis_opt(sunset).single()?;
+    let sunrise = suncalc_timestamp_as_offset_datetime(times.sunrise, datetime.offset()).ok()?;
+    let sunset = suncalc_timestamp_as_offset_datetime(times.sunset, datetime.offset()).ok()?;
     Some((sunrise, sunset))
 }
 
@@ -24,21 +23,22 @@ pub fn get_sunrise_sunset<Tz: TimeZone>(
 /// Panics when the calculation result is not between 0.0 and 1.0 which indicates a code error.
 #[expect(clippy::cast_precision_loss)]
 #[must_use]
-pub fn calc_relative_brightness_of_time<Tz: TimeZone>(
-    datetime: &DateTime<Tz>,
+pub fn calc_relative_brightness_of_time(
+    datetime: &OffsetDateTime,
     latitude: f64,
     longitude: f64,
     height: Option<f64>,
 ) -> f32 {
-    let timestamp = datetime.timestamp_millis();
+    let timestamp = datetime.unix_timestamp() * 1000;
     let times = suncalc::get_times(suncalc::Timestamp(timestamp), latitude, longitude, height);
 
     // let pos = suncalc::get_position(suncalc::Timestamp(timestamp), latitude, longitude);
     // dbg!(&pos.altitude);
 
-    // dbg!(chrono::Local.timestamp_millis_opt(times.dawn.0));
-    // dbg!(chrono::Local.timestamp_millis_opt(times.solar_noon.0));
-    // dbg!(chrono::Local.timestamp_millis_opt(times.dusk.0));
+    // let offset = UtcOffset::current_local_offset().expect("Should get local offset");
+    // _ = dbg!(suncalc_timestamp_as_offset_datetime(times.dawn, offset));
+    // _ = dbg!(suncalc_timestamp_as_offset_datetime(times.solar_noon, offset));
+    // _ = dbg!(suncalc_timestamp_as_offset_datetime(times.dusk, offset));
 
     let begin = times.dawn.0;
     let end = times.dusk.0;
@@ -65,18 +65,49 @@ pub fn calc_relative_brightness_of_time<Tz: TimeZone>(
     brightness_factor
 }
 
+#[expect(clippy::missing_errors_doc)]
+pub const fn suncalc_timestamp_as_datetime(
+    timestamp: suncalc::Timestamp,
+) -> Result<UtcDateTime, time::error::ComponentRange> {
+    const NANOS_PER_MILLIS: i128 =
+        time::convert::Nanosecond::per(time::convert::Millisecond) as i128;
+    UtcDateTime::from_unix_timestamp_nanos(timestamp.0 as i128 * NANOS_PER_MILLIS)
+}
+
+#[expect(clippy::missing_errors_doc)]
+pub const fn suncalc_timestamp_as_offset_datetime(
+    timestamp: suncalc::Timestamp,
+    offset: UtcOffset,
+) -> Result<OffsetDateTime, time::error::ComponentRange> {
+    match suncalc_timestamp_as_datetime(timestamp) {
+        Ok(dt) => Ok(dt.to_offset(offset)),
+        Err(error) => Err(error),
+    }
+}
+
+#[cfg(test)]
+use time::Month;
+
+#[track_caller]
+#[cfg(test)]
+fn dt(year: i32, month: Month, day: u8, hour: u8, minute: u8, offset_hours: i8) -> OffsetDateTime {
+    OffsetDateTime::new_in_offset(
+        time::Date::from_calendar_date(year, month, day).unwrap(),
+        time::Time::from_hms(hour, minute, 0).unwrap(),
+        UtcOffset::from_hms(offset_hours, 0, 0).unwrap(),
+    )
+}
+
 #[test]
 fn sunrise_sunset() {
-    use chrono::Timelike as _;
-
-    let datetime = DateTime::parse_from_rfc3339("2021-01-01T02:00:00+01:00").unwrap();
+    let datetime = dt(2021, Month::January, 1, 2, 0, 1);
     let (sunrise, sunset) = get_sunrise_sunset(&datetime, 53.5, 10.0, Some(5.0)).unwrap();
 
     #[cfg(feature = "std")]
     dbg!(sunrise, sunset);
 
-    assert_eq!(datetime.date_naive(), sunrise.date_naive());
-    assert_eq!(datetime.date_naive(), sunset.date_naive());
+    assert_eq!(datetime.date(), sunrise.date());
+    assert_eq!(datetime.date(), sunset.date());
 
     assert_eq!(sunrise.hour(), 8);
     assert_eq!(sunrise.minute(), 36);
@@ -85,8 +116,7 @@ fn sunrise_sunset() {
 }
 
 #[cfg(test)]
-fn test_relative_brightness(datetime: &str, expected: f32) {
-    let datetime = DateTime::parse_from_rfc3339(datetime).unwrap();
+fn test_relative_brightness(datetime: OffsetDateTime, expected: f32) {
     let relative_brightness = calc_relative_brightness_of_time(&datetime, 53.5, 10.0, Some(5.0));
     #[cfg(feature = "std")]
     dbg!(datetime, relative_brightness);
@@ -95,34 +125,34 @@ fn test_relative_brightness(datetime: &str, expected: f32) {
 
 #[test]
 fn brightness_of_night() {
-    test_relative_brightness("2021-01-01T02:00:00+01:00", 0.0);
+    test_relative_brightness(dt(2021, Month::January, 1, 2, 0, 1), 0.0);
 }
 
 #[test]
 fn brightness_of_dawn() {
-    test_relative_brightness("2023-02-17T05:36:00+01:00", 0.0);
+    test_relative_brightness(dt(2023, Month::February, 17, 5, 36, 1), 0.0);
 }
 #[test]
 fn brightness_of_sunrise() {
-    test_relative_brightness("2023-02-17T07:33:00+01:00", 0.3);
+    test_relative_brightness(dt(2023, Month::February, 17, 7, 33, 1), 0.3);
 }
 #[test]
 fn brightness_of_noon() {
-    test_relative_brightness("2023-02-17T12:32:00+01:00", 1.0);
+    test_relative_brightness(dt(2023, Month::February, 17, 12, 32, 1), 1.0);
 }
 #[test]
 fn brightness_of_summer_noon() {
-    test_relative_brightness("2024-06-20T13:22:00+02:00", 1.0);
+    test_relative_brightness(dt(2024, Month::June, 20, 13, 22, 2), 1.0);
 }
 #[test]
 fn brightness_of_winter_noon() {
-    test_relative_brightness("2022-12-21T12:19:00+01:00", 1.0);
+    test_relative_brightness(dt(2022, Month::December, 21, 12, 19, 1), 1.0);
 }
 #[test]
 fn brightness_of_sunset() {
-    test_relative_brightness("2023-02-17T17:32:00+01:00", 0.3);
+    test_relative_brightness(dt(2023, Month::February, 17, 17, 32, 1), 0.3);
 }
 #[test]
 fn brightness_of_dusk() {
-    test_relative_brightness("2023-02-17T19:29:00+01:00", 0.0);
+    test_relative_brightness(dt(2023, Month::February, 17, 19, 29, 1), 0.0);
 }

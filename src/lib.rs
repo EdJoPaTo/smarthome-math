@@ -10,5 +10,5 @@ pub mod interpolate;
 pub mod light;
 #[cfg(feature = "location")]
 pub mod location;
-#[cfg(feature = "chrono")]
+#[cfg(feature = "time")]
 pub mod time;

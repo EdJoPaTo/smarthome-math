@@ -7,11 +7,11 @@ edition = "2024"
 rust-version = "1.85"
 
 [features]
-default = ["std", "bracket-color", "chrono", "location"]
+default = ["std", "bracket-color", "location", "time"]
 bracket-color = ["dep:bracket-color"]
-chrono = ["dep:chrono"]
-location = ["chrono", "dep:suncalc"]
+location = ["time", "dep:suncalc"]
 std = []
+time = ["dep:time"]
 
 [lints.rust]
 unsafe_code = "forbid"
@@ -25,8 +25,8 @@ unused_trait_names = "warn"
 
 [dependencies]
 bracket-color = { version = "0.8.7", optional = true }
-chrono = { version = "0.4.32", optional = true, default-features = false }
 suncalc = { version = "0.4.0", optional = true }
+time = { version = "0.3.38", optional = true, default-features = false }
 
 [dev-dependencies]
 float_eq = "1.0.0"
